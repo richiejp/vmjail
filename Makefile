@@ -1,4 +1,4 @@
-.PHONY: all check check-submodule-revs check-agent-tools check-architecture-docs verify fmt check-fmt lint lint-golangci lint-vmjail test cover cover-check bench bench-check fuzz hooks build build-vmjail build-vmjail-agent build-vmjail-hello-container build-vmjail-sandboxd build-artefacts build-initramfs build-hello-bundle dev integration integration-build proto gen-bpf clean help
+.PHONY: all check check-submodule-revs check-agent-tools check-architecture-docs verify fmt check-fmt lint lint-golangci lint-vmjail test cover cover-check bench bench-check fuzz hooks build build-vmjail build-vmjail-agent build-vmjail-hello-container build-vmjail-sandboxd build-artefacts build-initramfs build-hello-bundle dev dev-prereqs dev-kernel dev-vmm dev-virtiofsd dev-crun dev-u-root dev-agent dev-initramfs dev-bundle integration integration-build proto gen-bpf clean help FORCE
 
 # Single source of truth for the version
 VERSION := $(shell cat version.txt)
@@ -17,6 +17,9 @@ OUR_GO_DIRS := internal cmd
 # every Makefile section can reference BIN_DIR without ordering
 # constraints.
 BIN_DIR := bin
+DEV_DIR := build/dev
+DEV_ARTIFACT_DIR := $(DEV_DIR)/artifacts
+DEV_CURRENT_DIR := $(DEV_DIR)/current
 
 # Default target follows the GNU convention: `make all` builds the
 # project and runs the fast checks. Pre-commit and CI use `make
@@ -82,7 +85,7 @@ help:
 	@echo "  gen-bpf     - regenerate Tier-2 eBPF gadget loaders (bpf2go)"
 	@echo "  hooks       - install git pre-commit (make verify) + pre-push (nix flake check) hooks into .git/hooks"
 	@echo "  build       - build vmjail, vmjail-agent and vmjail-sandboxd into ./bin/ (dev only)"
-	@echo "  dev         - build everything in the dev shell: Go binaries + VM toolchain (kernel/CH/virtiofsd/crun/u-root) + initramfs + bundle"
+	@echo "  dev         - incrementally build build/dev/current/vmjail with all VM assets embedded"
 
 ## Formatting ----------------------------------------------------------------
 
@@ -196,13 +199,9 @@ fuzz:
 # real cloud-hypervisor against the kernel / initramfs / virtiofsd /
 # OCI bundle artefacts.
 #
-# Slow-moving artefacts (cloud-hypervisor, kernel, virtiofsd, crun,
-# u-root) come from the Nix dev shell via VMJAIL_* env vars — pinned
-# in flake.nix, only realised when their sources change. Per-commit
-# artefacts (the initramfs and the hello-bundle, both of which embed
-# our own Go binaries) assemble locally under bin/ via `go build` +
-# u-root, so iterating on agent / hello-container code does not
-# flood /nix/store with a new store path each commit.
+# The same native artifacts used by the fully bundled development executable
+# feed these tests. This keeps verification on the incremental path instead of
+# realizing a parallel set of Nix component outputs.
 #
 # Linux + KVM is required, not optional. The pre-commit hook runs
 # this on every commit — there is no graceful degradation.
@@ -270,8 +269,8 @@ build-hello-bundle: build-vmjail-hello-container
 	@chmod +x $(BUNDLE_OUT)/rootfs/hello
 	@cp contrib/hello-bundle/config.json $(BUNDLE_OUT)/config.json
 
-# The retained tests need only the local VM artifacts and hello bundle.
-integration-build: dev
+# The retained tests need the native VM artifacts and the small OCI fixture.
+integration-build: dev build-hello-bundle
 
 # Lock file for `make integration`. Two concurrent runs race on
 # /dev/kvm, host ports, vsock CIDs, and tap interface names, and
@@ -300,11 +299,11 @@ integration: integration-build
 		else \
 			echo "[e2e] cgroup delegation off — no --user scope: the sandbox in-process host needs one, so e2e will fail (enable-linger / run under a Delegate=yes unit)"; \
 		fi; \
-		export VMJAIL_INITRAMFS=$(CURDIR)/$(INITRAMFS_OUT); \
+		export VMJAIL_INITRAMFS=$(CURDIR)/$(DEV_INITRAMFS); \
 			export VMJAIL_BUNDLE=$(CURDIR)/$(BUNDLE_OUT); \
-			export VMJAIL_KERNEL=$(CURDIR)/$(NIX_KERNEL_OUT)/vmlinux; \
-			export VMJAIL_CLOUD_HYPERVISOR=$(CURDIR)/$(NIX_CHV_OUT)/bin/cloud-hypervisor; \
-			export VMJAIL_VIRTIOFSD=$(CURDIR)/$(NIX_VIRTIOFSD_OUT)/bin/virtiofsd; \
+			export VMJAIL_KERNEL=$(CURDIR)/$(DEV_KERNEL); \
+			export VMJAIL_CLOUD_HYPERVISOR=$(CURDIR)/$(DEV_VMM); \
+			export VMJAIL_VIRTIOFSD=$(CURDIR)/$(DEV_VIRTIOFSD); \
 			runflag=""; [ -n "$$INTEGRATION_RUN" ] && runflag="-run $$INTEGRATION_RUN"; \
 			rc=0; \
 			echo "[e2e] sandbox + sealed assets — in-process host shares the delegated scope: per-VM accounting, limits off"; \
@@ -331,6 +330,42 @@ hooks:
 
 ## Building ------------------------------------------------------------------
 
+DEV_KERNEL := $(DEV_ARTIFACT_DIR)/vmlinux
+DEV_VMM := $(DEV_ARTIFACT_DIR)/cloud-hypervisor
+DEV_VIRTIOFSD := $(DEV_ARTIFACT_DIR)/virtiofsd
+DEV_CRUN := $(DEV_ARTIFACT_DIR)/crun
+DEV_UROOT := $(DEV_ARTIFACT_DIR)/u-root
+DEV_AGENT := $(DEV_ARTIFACT_DIR)/vmjail-agent
+DEV_INITRAMFS := $(DEV_ARTIFACT_DIR)/initramfs.cpio
+DEV_BUNDLE := $(DEV_CURRENT_DIR)/vmjail
+
+dev-prereqs:
+	@for command in go cargo rustc autoreconf make clang ld.lld gcc; do \
+		command -v $$command >/dev/null || { \
+			echo "$$command unavailable; reload the Nix dev shell (direnv reload or nix develop)"; \
+			exit 1; \
+		}; \
+	done
+	@test -n "$(CARGO_BUILD_TARGET)" || { echo "CARGO_BUILD_TARGET unset; reload the Nix dev shell"; exit 1; }
+	@test -n "$(VMJAIL_STATIC_CC)" || { echo "VMJAIL_STATIC_CC unset; reload the Nix dev shell"; exit 1; }
+	@missing=$$(git submodule status --recursive | sed -n 's/^-//p'); \
+		test -z "$$missing" || { echo "uninitialized submodules:"; echo "$$missing"; echo "run: git submodule update --init --recursive"; exit 1; }
+
+FORCE:
+
+# Component recipes are ordinary included Make fragments. They share this
+# dependency graph and the top-level jobserver; there is no recursive vmjail
+# Make invocation. Upstream projects still run their own native build systems.
+include make/dev/common.mk
+include make/dev/cloud-hypervisor.mk
+include make/dev/virtiofsd.mk
+include make/dev/crun.mk
+include make/dev/u-root.mk
+include make/dev/agent.mk
+include make/dev/kernel.mk
+include make/dev/initramfs.mk
+include make/dev/bundle.mk
+
 # build: produce all shipped binaries, statically linked (CGO=0).
 # Output lands under bin/ — never the repo root — so there's no
 # confusion between a dev `make build` and a release artefact:
@@ -344,19 +379,10 @@ hooks:
 
 build: build-vmjail build-vmjail-agent build-vmjail-sandboxd
 
-# dev builds every artefact vmjail produces, entirely within the Nix
-# dev shell: the host-side Go binaries (build), the sandbox-VM
-# toolchain (build-artefacts: kernel, cloud-hypervisor, virtiofsd,
-# crun, u-root), and the assembled VM initramfs + hello-bundle. The
-# point is a single target that reproduces the full build inside a
-# sandbox — which carries the same dev shell — so `nix develop` then
-# `make dev` builds the lot.
-#
-# Note: `build` produces a vmjail-sandboxd with STUB embedded artefacts
-# (see the `build` target). For a runnable, asset-embedded sandboxd,
-# use `nix build .#vmjail-sandboxd` (what `make integration-build` does).
-dev: build build-artefacts build-initramfs build-hello-bundle
-	@echo "[dev] full build complete — artefacts under $(BIN_DIR)/"
+# `dev` produces the runnable, fully bundled development executable. It does
+# not manage a user-owned symlink; create that once if desired.
+dev: dev-bundle
+	@echo "[dev] full build complete — $(DEV_BUNDLE)"
 
 # vmjail-hello-container is the workload binary that runs *inside the
 # container*. The integration test copies it into the hello-bundle rootfs.
@@ -398,7 +424,7 @@ gen-bpf:
 	done
 
 clean:
-	rm -rf $(BIN_DIR) $(COVER_OUT_PREFIX) $(COVER_OUT_PREFIX).*
+	rm -rf $(BIN_DIR) $(DEV_DIR) $(COVER_OUT_PREFIX) $(COVER_OUT_PREFIX).*
 	@# Legacy: earlier builds put binaries at the repo root. Clean
 	@# those too in case someone is upgrading from an older Makefile.
 	rm -f vmjail vmjail-agent vmjail-sandboxd

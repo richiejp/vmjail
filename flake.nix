@@ -142,6 +142,28 @@
               cloud-hypervisor kernel virtiofsd crun u-root;
           in
           pkgs.mkShell {
+            # Reuse the exact native inputs of every VM component without
+            # realizing the component outputs themselves. Commands run from
+            # this shell build the checked-out submodules into build/dev, so
+            # Cargo, Kbuild and Make retain their incremental state.
+            inputsFrom = [
+              cloud-hypervisor
+              kernel
+              virtiofsd
+              crun
+              u-root
+            ];
+
+            # The combined shell also has a native glibc compiler for Linux
+            # host tools. Spell out the portable target toolchain so Cargo and
+            # crun do not accidentally link their shipped binaries to glibc.
+            CARGO_BUILD_TARGET = pkgs.pkgsStatic.stdenv.hostPlatform.rust.rustcTarget;
+            VMJAIL_STATIC_CC = "${pkgs.pkgsStatic.stdenv.cc}/bin/${pkgs.pkgsStatic.stdenv.cc.targetPrefix}cc";
+            VMJAIL_LIBCAPNG_LIB = "${pkgs.pkgsStatic.libcap_ng}/lib";
+            VMJAIL_LIBSECCOMP_LIB = "${pkgs.pkgsStatic.libseccomp.lib}/lib";
+            VMJAIL_ARGP_LIB = "${pkgs.pkgsStatic.argp-standalone}/lib";
+            VMJAIL_ARGP_INCLUDE = "${pkgs.pkgsStatic.argp-standalone}/include";
+
             buildInputs = with pkgs; [
               go
               gopls
@@ -202,20 +224,9 @@
               # shell isn't a Nix build sandbox; /tmp is fine.
               export TMPDIR=/tmp
 
-              # NOTE: the dev shell exports NO sandbox artefacts. The VM
-              # toolchain (cloud-hypervisor, kernel, virtiofsd, crun,
-              # u-root) and the test-fixture OCI images are not developer
-              # tools — nobody runs the kernel at a prompt; they're
-              # dependencies *of* the sandbox. Exporting them here forced
-              # a build of every artefact at shell entry and froze their
-              # store paths, which went stale the moment a baked-in vmjail
-              # binary changed. `make integration` now `nix build`s each
-              # one fresh into bin/ and injects the paths for that run; a
-              # bare `go test -tags=integration` skips with a hint naming
-              # the exact `nix build .#<pkg> -o bin/<pkg>` to run. The
-              # production vmjail-sandboxd embeds its artefacts via
-              # //go:embed, so it never needed these either. See PLAN.md
-              # "Dev-shell purification".
+              # The shell exports no prebuilt sandbox artefacts. inputsFrom
+              # supplies only their compilers, libraries and build tools;
+              # `make dev` builds the checked-out sources incrementally.
 
               echo "vmjail dev shell ready (version ${version})"
               echo "  make fmt          - format Go code"

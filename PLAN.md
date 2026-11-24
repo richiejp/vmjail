@@ -186,6 +186,71 @@ last exiting thread runs the mount-namespace cleanup. Updating the default
 kernel from 7.0.10 to 7.3.6 incorporates the upstream fix; the Codex smoke test
 must continue to verify clean executor teardown.
 
+## Development build strategy
+
+The development-build investigation is recorded in
+[docs/build-system-investigation.md](docs/build-system-investigation.md).
+Daily builds should use the native incremental graphs: Go's build cache for
+the host and guest code, persistent Cargo target directories for Cloud
+Hypervisor and virtiofsd, a persistent Kbuild `O=` directory for Linux, and an
+out-of-tree configured Make build for crun. Nix remains the pinned development
+tool provider and the clean, reproducible release packager. Development will
+also link the artifacts into a self-contained executable, but from mutable
+native outputs rather than by realizing a new Nix derivation for each edit.
+
+The component recipes now live in included `make/dev/*.mk` fragments instead
+of a shell dispatcher. They form one top-level Make graph; only the upstream
+kernel and crun build systems are invoked as sub-makes. The discarded
+repository-wide fingerprint gate no longer decides whether components run.
+Each native build graph is entered on `make dev`, and atomically published
+artifacts retain their mtimes when the resulting bytes are unchanged. This
+lets native dependency tracking decide what to rebuild without cascading
+unchanged components into initramfs assembly.
+
+Kernel configuration is now a generated Make target depending on the two
+upstream tiny fragments, `kvm_guest.config`, and the three vmjail fragments.
+An existing up-to-date `.config` bypasses configuration entirely; configuration
+contains all feature choices, including TUN, and is resolved with one
+`olddefconfig`. The development build asks Kbuild only for the PVH `vmlinux`
+artifact rather than the unused `bzImage`. Removing the remaining component
+fingerprints is complete.
+
+crun now bootstraps directly in its vendored checkout: upstream ignore rules
+cover the generated Autotools files in crun, libocispec and YAJL, so the copied
+source tree and per-build rsync are gone. `autoreconf` depends only on its
+`.ac`, `.am` and source m4 inputs; the out-of-tree configure step depends on
+those outputs plus a content-stable build-argument file. Ordinary crun source
+changes now enter only its generated Makefile.
+
+A wholesale Bazel or Buck2 migration is deferred. Bazel's mature unified and
+remote action cache would require substantial native modeling of the Rust,
+Autotools and kernel builds. Buck2's retained-output incremental actions are a
+promising fit for Kbuild and crun, but currently require custom correctness
+work and depend on an upstream project without stable releases. If shared
+remote caching becomes a measured need, perform a bounded Buck2 spike against
+the host CLI and one incremental kernel action before changing the repository's
+primary build system.
+
+The native incremental milestone is implemented. `nix develop` supplies the
+Rust/Cargo, C/Autotools, static-library and kernel toolchains; `make dev` builds
+the checked-out subprojects into persistent `build/dev` directories. Cargo,
+Kbuild, Go and crun's generated Makefiles are the source dependency trackers;
+crun has a narrow content-stable configure-argument record because Autotools
+does not otherwise notice changed compiler/configure flags. Atomic publication
+preserves artifact mtimes when output bytes are unchanged.
+
+`make dev` atomically replaces the fully bundled
+`build/dev/current/vmjail`; it never manages the user's stable Codex/shell
+symlink. Loose sibling-artifact discovery remains deferred. The Linux
+submodule pin is synchronized with the Nix default at 7.3.6. Native real-KVM
+integration passes, and the clean Nix release remains the reproducibility path.
+The earlier empty-tree build measured 5:03.25. After removing fingerprints and
+fixing kernel/crun setup reuse, a true no-change `make dev` takes 3.06 seconds
+while still entering every native build graph; initramfs assembly is skipped
+when its three input binaries are byte-identical. Source/version propagation,
+crun environment invalidation and restoration, artifact-mtime stability, the
+full real-KVM `make verify` gate, and the final fast checks pass.
+
 ## Next implementation work
 
 1. Decide which further nsjail features merit support: Kafel policies, cgroup

@@ -56,10 +56,16 @@ filesystem audit.
 Development
 -----------
 
-The Nix flake and .envrc describe the development toolchain. make dev builds
-local artifacts and the CLI; make check runs the fast gates; make verify also
-runs real VM tests, benchmark checks and fuzzing. See docs/nsjail-experiment.md
-for development artifact environment variables and PLAN.md for current work.
+The Nix flake and .envrc describe the development toolchain. Inside that shell,
+`make dev` incrementally builds every vendored component and produces the
+self-contained `build/dev/current/vmjail`. Unchanged components do not invoke
+their build systems. A user may create a stable command once with:
+
+    ln -s "$PWD/build/dev/current/vmjail" ~/.local/bin/vmjail
+
+The build never creates or replaces that symlink. `make check` runs the fast
+gates; `make verify` also runs real VM tests, benchmark checks and fuzzing. See
+docs/nsjail-experiment.md for CLI examples and PLAN.md for current work.
 
 Documentation
 -------------
@@ -68,6 +74,8 @@ Documentation
 - ARCHITECTURE.md: the retained local runtime and component boundaries.
 - OBSERVABILITY.md: host accounting, guest gadgets and diagnostic files.
 - docs/usage/codex.md: run the Codex command executor inside vmjail.
+- docs/build-system-investigation.md: incremental development builds, Nix,
+  Bazel and Buck2 tradeoffs.
 - docs/usage/storage-paths.md: local state and cache locations.
 - CONTRIBUTING.md: development and verification rules.
 - PLAN.md: current scope, build status and next steps.

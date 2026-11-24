@@ -9,7 +9,7 @@
   },
   "linux": {
     "url": "https://git.kernel.org/pub/scm/linux/kernel/git/stable/linux.git",
-    "rev": "7e98da22115d049ca74373caddd43e0952becfef"
+    "rev": "1a0388846138eda9f6eb4258ff227a223afc2f52"
   },
   "u-root": {
     "url": "https://github.com/u-root/u-root.git",

@@ -1,11 +1,11 @@
 # Build output
 /result
 /result-*
-# `make build` writes everything under bin/ — kept out of the repo
-# root so there's no confusion about which binary is "the final one"
-# (the answer: none, dev builds use stub embedded assets; releases
-# come from `nix build`).
+# `make build` writes the small standalone Go targets under bin/. The runnable,
+# fully bundled development executable is under build/dev/current instead.
 /bin/
+# Native incremental component state and the fully bundled development binary.
+/build/
 # Stray binaries from accidental `go build` without -o or from
 # pre-Makefile-rework workflows.
 /vmjail
