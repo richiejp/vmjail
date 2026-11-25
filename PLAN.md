@@ -250,6 +250,10 @@ while still entering every native build graph; initramfs assembly is skipped
 when its three input binaries are byte-identical. Source/version propagation,
 crun environment invalidation and restoration, artifact-mtime stability, the
 full real-KVM `make verify` gate, and the final fast checks pass.
+Kernel configure/build recipes explicitly clear `GIT_INDEX_FILE` before
+entering the Linux submodule so a Git hook's superproject-relative index path
+cannot confuse Kbuild's `scripts/setlocalversion`; other ambient variables are
+unchanged for now.
 
 ## Next implementation work
 

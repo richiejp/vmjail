@@ -9,6 +9,9 @@ DEV_KERNEL_CONFIG_INPUTS := \
 	$(CURDIR)/third_party/kernel-config/vmjail.config \
 	$(CURDIR)/third_party/kernel-config/microvm-hardening.config
 
+# Git hooks can export a superproject-relative GIT_INDEX_FILE. Clear it before
+# entering the Linux submodule, whose .git is a gitfile, so setlocalversion uses
+# the submodule's own index.
 $(DEV_KERNEL_CONFIG): SHELL := bash
 $(DEV_KERNEL_CONFIG): $(DEV_KERNEL_CONFIG_INPUTS)
 	@echo "[dev] kernel config"
@@ -23,6 +26,7 @@ $(DEV_KERNEL_CONFIG): $(DEV_KERNEL_CONFIG_INPUTS)
 		OBJCOPY=llvm-objcopy OBJDUMP=llvm-objdump READELF=llvm-readelf \
 		HOSTCC=gcc \
 	); \
+	unset GIT_INDEX_FILE; \
 	export NIX_HARDENING_ENABLE=; \
 	make -C "$(DEV_KERNEL_SOURCE_DIR)" O="$(DEV_KERNEL_BUILD_DIR)" "$${make_tools[@]}" tinyconfig; \
 	"$(DEV_KERNEL_SOURCE_DIR)/scripts/kconfig/merge_config.sh" -m -O "$(DEV_KERNEL_BUILD_DIR)" \
@@ -46,6 +50,7 @@ $(DEV_KERNEL): FORCE $(DEV_KERNEL_CONFIG) | dev-prereqs
 		OBJCOPY=llvm-objcopy OBJDUMP=llvm-objdump READELF=llvm-readelf \
 		HOSTCC=gcc \
 	); \
+	unset GIT_INDEX_FILE; \
 	export NIX_HARDENING_ENABLE=; \
 	make -C "$(DEV_KERNEL_SOURCE_DIR)" O="$(DEV_KERNEL_BUILD_DIR)" "$${make_tools[@]}" \
 		-j"$(VMJAIL_BUILD_JOBS)" vmlinux; \
