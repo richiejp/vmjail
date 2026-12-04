@@ -31,6 +31,11 @@ Run a host command
     # Retain guest IO/process traces and host resource logs.
     ./result/bin/vmjail -c / --observe-dir ./traces -- /bin/sh
 
+    # Publish a guest-loopback service on a selected host address.
+    ./result/bin/vmjail -Mo -R /path/to/server:/server \
+        --bindhost 127.0.0.1 \
+        --publish 8080:3000 -- /server --listen 127.0.0.1:3000
+
 This requires Linux, KVM, user/mount namespaces and a delegated cgroup (automatically obtained through systemd-run when available).
 The selected root supplies executable files and libraries; no container image
 is needed. --chroot / exposes ordinary readable host files. Host kernel
@@ -74,6 +79,8 @@ Documentation
 - ARCHITECTURE.md: the retained local runtime and component boundaries.
 - OBSERVABILITY.md: host accounting, guest gadgets and diagnostic files.
 - docs/usage/codex.md: run the Codex command executor inside vmjail.
+- docs/usage/excalidraw.md: build a Node application in one VM and publish the
+  persisted static build from another, including a Tailscale host listener.
 - docs/build-system-investigation.md: incremental development builds, Nix,
   Bazel and Buck2 tradeoffs.
 - docs/usage/storage-paths.md: local state and cache locations.

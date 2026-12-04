@@ -24,12 +24,13 @@ import (
 
 //nolint:gochecknoglobals // Process and artifact boundaries allow lifecycle fault injection.
 var (
-	runCommand    = runOnce
-	serveVM       = sandbox.Serve
-	loadArtifacts = artifacts
-	hasBundle     = bundled.IsBundled
-	extractBundle = bundled.Extract
-	listenTCP     = net.Listen
+	runCommand     = runOnce
+	serveVM        = sandbox.Serve
+	loadArtifacts  = artifacts
+	hasBundle      = bundled.IsBundled
+	extractBundle  = bundled.Extract
+	listenTCP      = net.Listen
+	dialGuestVsock = sandbox.DialGuestVsock
 )
 
 func Run(ctx context.Context, o Options, in io.Reader, out, errout io.Writer) error {
@@ -58,7 +59,8 @@ func Run(ctx context.Context, o Options, in io.Reader, out, errout io.Writer) er
 }
 
 func listen(ctx context.Context, o Options, errout io.Writer) error {
-	ln, err := listenTCP("tcp", fmt.Sprintf("127.0.0.1:%d", o.Port))
+	address := net.JoinHostPort(effectiveBindHost(o.BindHost), fmt.Sprint(o.Port))
+	ln, err := listenTCP("tcp", address)
 	if err != nil {
 		return err
 	}
@@ -292,6 +294,23 @@ func runOnce(ctx context.Context, o Options, in io.Reader, out, errout io.Writer
 }
 
 func runConfigured(ctx context.Context, o Options, cfg sandbox.Config, in io.Reader, out, errout io.Writer) error {
+	published, err := openPublishedPorts(o, &cfg)
+	if err != nil {
+		return err
+	}
+	defer closePublishedPorts(published)
+
+	return runConfiguredWithPublished(ctx, o, cfg, published, in, out, errout)
+}
+
+func runConfiguredWithPublished(
+	ctx context.Context,
+	o Options,
+	cfg sandbox.Config,
+	published []publishedPort,
+	in io.Reader,
+	out, errout io.Writer,
+) error {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 
@@ -316,18 +335,11 @@ func runConfigured(ctx context.Context, o Options, cfg sandbox.Config, in io.Rea
 	stop := context.AfterFunc(ctx, func() { _ = ln.Close() })
 	defer stop()
 
-	logDir := ""
-	if cfg.ObserverLogPath != "" {
-		logDir = filepath.Dir(cfg.ObserverLogPath)
-	}
-	log, err := os.CreateTemp(logDir, "vmjail-console-*.log")
+	log, err := createConsoleLog(&cfg)
 	if err != nil {
 		return err
 	}
 	defer func() { _ = log.Close() }()
-	if cfg.ObserverLogPath == "" {
-		cfg.ObserverLogPath = log.Name() + ".resources.jsonl"
-	}
 
 	done := make(chan struct{})
 	var serveErr error
@@ -353,6 +365,8 @@ func runConfigured(ctx context.Context, o Options, cfg sandbox.Config, in io.Rea
 
 		return fmt.Errorf("guest startup: %w (console: %s)", err, log.Name())
 	}
+	stopPublishing := servePublishedPorts(ctx, cfg.Vsock.HostSocket, published, errout)
+	defer stopPublishing()
 
 	err = cli.RelayCommand(ctx, conn, in, out, errout)
 	if ctx.Err() != nil {
@@ -365,4 +379,21 @@ func runConfigured(ctx context.Context, o Options, cfg sandbox.Config, in io.Rea
 	}
 
 	return err
+}
+
+func createConsoleLog(cfg *sandbox.Config) (*os.File, error) {
+	logDir := ""
+	if cfg.ObserverLogPath != "" {
+		logDir = filepath.Dir(cfg.ObserverLogPath)
+	}
+
+	log, err := os.CreateTemp(logDir, "vmjail-console-*.log")
+	if err != nil {
+		return nil, err
+	}
+	if cfg.ObserverLogPath == "" {
+		cfg.ObserverLogPath = log.Name() + ".resources.jsonl"
+	}
+
+	return log, nil
 }

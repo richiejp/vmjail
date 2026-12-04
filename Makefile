@@ -1,4 +1,4 @@
-.PHONY: all check check-submodule-revs check-agent-tools check-architecture-docs verify fmt check-fmt lint lint-golangci lint-vmjail test cover cover-check bench bench-check fuzz hooks build build-vmjail build-vmjail-agent build-vmjail-hello-container build-vmjail-sandboxd build-artefacts build-initramfs build-hello-bundle dev dev-prereqs dev-kernel dev-vmm dev-virtiofsd dev-crun dev-u-root dev-agent dev-initramfs dev-bundle integration integration-build proto gen-bpf clean help FORCE
+.PHONY: all check check-submodule-revs check-agent-tools check-architecture-docs verify fmt check-fmt lint lint-golangci lint-vmjail test cover cover-check bench bench-check fuzz hooks build build-vmjail build-vmjail-agent build-vmjail-hello-container build-vmjail-hello-server build-vmjail-sandboxd build-artefacts build-initramfs build-hello-bundle dev dev-prereqs dev-kernel dev-vmm dev-virtiofsd dev-crun dev-u-root dev-agent dev-initramfs dev-bundle integration integration-build proto gen-bpf clean help FORCE
 
 # Single source of truth for the version
 VERSION := $(shell cat version.txt)
@@ -270,7 +270,7 @@ build-hello-bundle: build-vmjail-hello-container
 	@cp contrib/hello-bundle/config.json $(BUNDLE_OUT)/config.json
 
 # The retained tests need the native VM artifacts and the small OCI fixture.
-integration-build: dev build-hello-bundle
+integration-build: dev build-hello-bundle build-vmjail-hello-server
 
 # Lock file for `make integration`. Two concurrent runs race on
 # /dev/kvm, host ports, vsock CIDs, and tap interface names, and
@@ -386,7 +386,7 @@ dev: dev-bundle
 
 # vmjail-hello-container is the workload binary that runs *inside the
 # container*. The integration test copies it into the hello-bundle rootfs.
-GO_BINARIES := vmjail vmjail-agent vmjail-hello-container vmjail-sandboxd
+GO_BINARIES := vmjail vmjail-agent vmjail-hello-container vmjail-hello-server vmjail-sandboxd
 $(addprefix build-,$(GO_BINARIES)): build-%:
 	@mkdir -p $(BIN_DIR)
 	CGO_ENABLED=0 go build -ldflags '-s -w $(LDFLAGS)' -o $(BIN_DIR)/$* ./cmd/$*

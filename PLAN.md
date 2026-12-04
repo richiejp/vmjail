@@ -166,6 +166,16 @@ successfully creates a thread selecting that environment. The separate
 `~/.codex-vmjail` profile is credential-free, network-enabled at the user's request and uses
 `workspace-write`; the original host profile is unchanged.
 
+Application compatibility workloads remain external to vmjail. The optional
+`nix develop .#pnpm` shell supplies a generic Node.js and pnpm toolchain for
+testing Node applications without adding either tool, or any particular
+application such as Excalidraw, to the default shell or release closure.
+Corepack follows each workload's `packageManager` version. A real Excalidraw
+run built the application in one VM into a writable checkout, then mounted that
+checkout read-only in a second VM and served it through the new host
+`--bindhost`/`--publish` vsock relay. The external cache mount and exact commands
+are recorded in `docs/usage/excalidraw.md`.
+
 The initial Linux 7.0.10 build oopsed during clean teardown; the investigation
 below identified and verified the upstream fix. The default kernel is now
 Linux 7.3.6, which contains that fix. See

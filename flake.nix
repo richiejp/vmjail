@@ -124,6 +124,13 @@
             maintainers = [ ];
           };
         } // pkgs.lib.optionalAttrs (preBuild != "") { inherit preBuild; });
+
+        # Delegate the pnpm version to each workload's packageManager field.
+        # This keeps the optional shell generic and avoids coupling vmjail to
+        # the pnpm version required by any particular application.
+        workloadPnpm = pkgs.writeShellScriptBin "pnpm" ''
+          exec ${pkgs.nodejs_22}/bin/corepack pnpm "$@"
+        '';
       in
       {
         devShells.default =
@@ -237,6 +244,29 @@
               echo "  make hooks        - install git hooks"
             '';
           };
+
+        # Optional workload toolchain for exercising Node applications in
+        # vmjail. It is deliberately separate from the default shell so
+        # Node and pnpm are neither vmjail build inputs nor release inputs.
+        devShells.pnpm = pkgs.mkShell {
+          packages = [
+            pkgs.nodejs_22
+            pkgs.cacert
+            pkgs.gitMinimal
+            workloadPnpm
+          ];
+
+          SSL_CERT_FILE = "${pkgs.cacert}/etc/ssl/certs/ca-bundle.crt";
+          NIX_SSL_CERT_FILE = "${pkgs.cacert}/etc/ssl/certs/ca-bundle.crt";
+          VMJAIL_PNPM_SHELL = "${pkgs.bash}/bin/sh";
+          VMJAIL_PNPM_ENV = "${pkgs.coreutils}/bin/env";
+
+          shellHook = ''
+            echo "vmjail pnpm workload shell"
+            echo "  node $(node --version)"
+            echo "  pnpm follows the workload's packageManager field via Corepack"
+          '';
+        };
 
         packages = rec {
 

@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"sync"
 
+	"github.com/richiejp/vmjail/internal/connproxy"
 	"github.com/richiejp/vmjail/internal/oops"
 	"github.com/richiejp/vmjail/internal/trace"
 )
@@ -161,23 +162,6 @@ func pumpConnection(
 		return
 	}
 	defer func() { oops.Skip("agent: close downstream", downstream.Close(), net.ErrClosed) }()
-	var wg sync.WaitGroup
-	wg.Add(2)
-	go func() {
-		defer wg.Done()
-		_, _ = io.Copy(downstream, upstream)
-		// Half-close the container side so a server reading until
-		// EOF actually sees it.
-		if cw, ok := downstream.(interface{ CloseWrite() error }); ok {
-			oops.Skip("agent: close-write", cw.CloseWrite(), net.ErrClosed)
-		}
-	}()
-	go func() {
-		defer wg.Done()
-		_, _ = io.Copy(upstream, downstream)
-		if cw, ok := upstream.(interface{ CloseWrite() error }); ok {
-			oops.Skip("agent: close-write", cw.CloseWrite(), net.ErrClosed)
-		}
-	}()
-	wg.Wait()
+
+	_ = connproxy.Pump(ctx, upstream, downstream)
 }

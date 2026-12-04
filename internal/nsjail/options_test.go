@@ -16,6 +16,9 @@ const (
 	echoCommand  = "echo hi"
 	shellPath    = "/bin/sh"
 	argCPUs      = "--max_cpus"
+	argPublish   = "--publish"
+	publishSame  = "3000:3000"
+	publishPorts = "3000:8080"
 	relativePath = "relative"
 )
 
@@ -26,6 +29,7 @@ func TestArguments(t *testing.T) {
 	}{
 		{[]string{"-Mo", "-c", "/", "--cwd", "/tmp", "-u", "123", "-g", "456", "-R", "/a:/b", "-B", "/c:/d", "-T", "/scratch", "-E", "KEY=value", "--rlimit_as", "512", "--rlimit_cpu", "2", "--rlimit_nofile", "64", argCPUs, "2", "--", shellPath, "-c", echoCommand}, false},
 		{[]string{"-Ml", "--port", "1234", "--", "sh"}, false},
+		{[]string{"-Mo", "--bindhost", "100.64.0.1", argPublish, publishSame, "--", "sh"}, false},
 		{[]string{"-Mr", "--", "sh"}, false},
 		{[]string{"-Me", "--", "sh"}, true},
 		{[]string{}, true},
@@ -37,6 +41,10 @@ func TestArguments(t *testing.T) {
 		{[]string{"--rlimit_as", "999999999999999", "--", "sh"}, true},
 		{[]string{"-Ml", "--", "sh"}, true},
 		{[]string{"--port", "1234", "--", "sh"}, true},
+		{[]string{"-Mr", argPublish, publishSame, "--", "sh"}, true},
+		{[]string{argPublish, "broken", "--", "sh"}, true},
+		{[]string{argPublish, publishSame, argPublish, publishPorts, "--", "sh"}, true},
+		{[]string{"--bindhost", "tailscale0", "--", "sh"}, true},
 		{[]string{"-E", "INVALID", "--", "sh"}, true},
 		{[]string{"-E", "=value", "--", "sh"}, true},
 		{[]string{"--seccomp_string", "anything", "--", "sh"}, true},
@@ -70,6 +78,20 @@ func TestArguments(t *testing.T) {
 	cmd.SetArgs([]string{"version", "extra"})
 	if err := cmd.Execute(); err == nil {
 		t.Fatal("version accepted an unexpected argument")
+	}
+}
+
+func TestPublishedPortParsing(t *testing.T) {
+	ports, err := parsePublishedPorts([]string{publishPorts, "3001:8080"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(ports) != 2 || ports[0].hostPort != 3000 || ports[0].containerPort != 8080 {
+		t.Fatalf("ports = %+v", ports)
+	}
+
+	if effectiveBindHost("") != defaultBindHost {
+		t.Fatal("empty bind host did not select loopback")
 	}
 }
 

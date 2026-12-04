@@ -48,7 +48,7 @@ root. On NixOS that commonly includes `/nix/store`.
 | nsjail example | Result in vmjail |
 | --- | --- |
 | Basic isolated shell, `-Mo -c / -u 99999 -g 99999` | Implemented and tested with the host `/bin/sh`, numeric identity, guest hostname and guest devices. Interactive input uses a guest PTY. |
-| Inetd shell, `-Ml --port 9000 -c /chroot` | Implemented. Each connection gets a new VM and its socket becomes stdin/stdout/stderr. The chosen root must contain the shell and dependencies. Connections are serviced sequentially and the listener binds host loopback only. |
+| Inetd shell, `-Ml --port 9000 -c /chroot` | Implemented. Each connection gets a new VM and its socket becomes stdin/stdout/stderr. The chosen root must contain the shell and dependencies. Connections are serviced sequentially. `--bindhost` selects the host listener IP and defaults to loopback. |
 | Re-running process, `-Mr -c / -- /bin/echo test` | Implemented; each iteration gets a fresh VM. Nonzero workload exits are rerun, infrastructure failures stop the loop. Ctrl-C stops the launcher. Use an executable that exists on the host; this NixOS host has no `/bin/echo`. |
 | CTF challenge hosting | The shown CLI primitives are implemented: listener, chroot, numeric identity, wall time, address-space and CPU-time limits. Command paths are interpreted inside the selected root: after `-c /srv/ctf`, a host file `/srv/ctf/challenge` is normally `/challenge`. The actual challenge binary was not provided. |
 | Fuzzing | Rerunning, identity and limits work. The example's `--seccomp_string` is rejected: Kafel policy compilation is not implemented. `@@` is passed literally, as a workload argument. |
@@ -64,6 +64,14 @@ include `--cwd`, `--hostname`, `-R SRC[:DST]`, `-B SRC[:DST]`, `-T DEST`,
 `-E NAME=VALUE`, `--keep_env`, and `--rlimit_nofile`. Workload arguments after
 `--` are passed unchanged. UID/GID options take numbers, and implemented rlimit
 options take numbers rather than nsjail's symbolic `max`/`soft` values.
+
+For a long-running `-Mo` workload, repeated
+`--publish HOST_PORT:CONTAINER_PORT` options create host TCP listeners and
+relay connections over vsock to container loopback. `--bindhost IP` selects
+the literal host IP for these listeners and defaults to `127.0.0.1`; it can be
+a host Tailscale address. This is not guest NAT or a guest network listener,
+and it does not require `--use_pasta`. See
+[the Excalidraw workflow](usage/excalidraw.md) for a two-VM example.
 
 ## Filesystem and observability behavior
 

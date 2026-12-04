@@ -216,6 +216,77 @@ func TestListenerLifecycle(t *testing.T) {
 	}
 }
 
+func TestPublishedPortRelay(t *testing.T) {
+	oldListen, oldDial := listenTCP, dialGuestVsock
+	t.Cleanup(func() { listenTCP, dialGuestVsock = oldListen, oldDial })
+
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	listenTCP = func(network, address string) (net.Listener, error) {
+		if network != "tcp" || address != "127.0.0.1:3000" {
+			t.Fatalf("listen %q %q", network, address)
+		}
+
+		return listener, nil
+	}
+
+	guest := make(chan net.Conn, 1)
+	dialGuestVsock = func(_ context.Context, socket string, port uint32) (net.Conn, error) {
+		if socket != "/vsock" || port != publishedVsockBase {
+			return nil, fmt.Errorf("dial socket=%q port=%d", socket, port)
+		}
+		host, agent := net.Pipe()
+		guest <- agent
+
+		return host, nil
+	}
+
+	cfg := sandbox.Config{}
+	ports, err := openPublishedPorts(Options{Publish: []string{publishPorts}}, &cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(cfg.PortForwards) != 1 || cfg.PortForwards[0].ContainerPort != 8080 {
+		t.Fatalf("port forwards = %+v", cfg.PortForwards)
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	stop := servePublishedPorts(ctx, "/vsock", ports, io.Discard)
+	t.Cleanup(func() {
+		cancel()
+		stop()
+	})
+
+	client, err := net.Dial("tcp", listener.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = client.Close() }()
+
+	if _, err := client.Write([]byte("request")); err != nil {
+		t.Fatal(err)
+	}
+	inside := <-guest
+	request := make([]byte, len("request"))
+	if _, err := io.ReadFull(inside, request); err != nil {
+		t.Fatal(err)
+	}
+	if string(request) != "request" {
+		t.Fatalf("request = %q", request)
+	}
+	if _, err := inside.Write([]byte("response")); err != nil {
+		t.Fatal(err)
+	}
+	_ = inside.Close()
+
+	response, err := io.ReadAll(client)
+	if err != nil || string(response) != "response" {
+		t.Fatalf("response=%q err=%v", response, err)
+	}
+}
+
 type brokenOutput struct{}
 
 func (brokenOutput) Write([]byte) (int, error) { return 0, errors.New("closed output") }

@@ -37,8 +37,16 @@ func builtExecutable(t *testing.T, name string) string {
 
 func localProcess(t *testing.T, ctx context.Context, args ...string) *exec.Cmd {
 	t.Helper()
+	path, err := filepath.Abs(filepath.Join("..", "..", "build", "dev", "current", "vmjail"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(path); err != nil {
+		t.Fatalf("make dev must build the bundled vmjail: %v", err)
+	}
+
 	// #nosec G204 -- path selects the built vmjail test binary.
-	return exec.CommandContext(ctx, builtExecutable(t, "vmjail"), args...)
+	return exec.CommandContext(ctx, path, args...)
 }
 
 func localCommand(t *testing.T, args ...string) (stdout, stderr string, err error) {
@@ -226,6 +234,56 @@ func TestLocalNetworkAndObservation(t *testing.T) {
 		if err != nil || info.Size() == 0 {
 			t.Errorf("missing/empty observation %s: %v", name, err)
 		}
+	}
+}
+
+func TestLocalPublishedPort(t *testing.T) {
+	reservation, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	address := reservation.Addr().String()
+	_, port, err := net.SplitHostPort(address)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := reservation.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	server := builtExecutable(t, "vmjail-hello-server")
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	cmd := localProcess(
+		t, ctx,
+		"-Mo", "-R", server+":/server", "--publish", port+":8080",
+		"--", "/server", "--addr=127.0.0.1:8080", "--body=published\n",
+	)
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	if err := cmd.Start(); err != nil {
+		cancel()
+		t.Fatal(err)
+	}
+	defer func() {
+		cancel()
+		_ = cmd.Wait()
+	}()
+
+	client := http.Client{Timeout: 500 * time.Millisecond}
+	var body []byte
+	for attempt := 0; attempt < 100; attempt++ {
+		response, requestErr := client.Get("http://" + address)
+		if requestErr == nil {
+			body, err = io.ReadAll(response.Body)
+			_ = response.Body.Close()
+			if err == nil && response.StatusCode == http.StatusOK {
+				break
+			}
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	if string(body) != "published\n" {
+		t.Fatalf("body=%q err=%v stderr=%s", body, err, stderr.String())
 	}
 }
 

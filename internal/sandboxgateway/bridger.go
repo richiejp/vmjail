@@ -23,10 +23,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io"
 	"net"
 	"sync"
 
+	"github.com/richiejp/vmjail/internal/connproxy"
 	"github.com/richiejp/vmjail/internal/oops"
 )
 
@@ -144,57 +144,5 @@ func (b *Bridger) Bridge(
 		return fmt.Errorf("sandboxgateway: dial workspace=%s port=%d: %w", workspaceUUID, port, err)
 	}
 	defer func() { oops.Skip("sandboxgateway: close downstream", downstream.Close(), net.ErrClosed) }()
-	return pumpBidirectional(ctx, upstream, downstream)
-}
-
-// pumpBidirectional copies bytes between a and b until either
-// direction returns. Half-close is honoured when the underlying
-// conn supports it (net.Pipe + tls.Conn + tcp Conn all do) so an
-// HTTP-style read-until-EOF on the far side actually sees the EOF.
-func pumpBidirectional(ctx context.Context, a, b net.Conn) error {
-	// Cancel-driven teardown: when ctx fires, close both ends so
-	// the in-flight io.Copy returns. Without this, a hung
-	// downstream socket would outlive the request.
-	done := make(chan struct{})
-	defer close(done)
-	go func() {
-		select {
-		case <-ctx.Done():
-			oops.Skip("sandboxgateway: ctx-close a", a.Close(), net.ErrClosed)
-			oops.Skip("sandboxgateway: ctx-close b", b.Close(), net.ErrClosed)
-		case <-done:
-		}
-	}()
-
-	var wg sync.WaitGroup
-	wg.Add(2)
-	errCh := make(chan error, 2)
-	go func() {
-		defer wg.Done()
-		_, err := io.Copy(b, a)
-		if cw, ok := b.(interface{ CloseWrite() error }); ok {
-			oops.Skip("sandboxgateway: half-close b", cw.CloseWrite(), net.ErrClosed)
-		}
-		errCh <- err
-	}()
-	go func() {
-		defer wg.Done()
-		_, err := io.Copy(a, b)
-		if cw, ok := a.(interface{ CloseWrite() error }); ok {
-			oops.Skip("sandboxgateway: half-close a", cw.CloseWrite(), net.ErrClosed)
-		}
-		errCh <- err
-	}()
-	wg.Wait()
-	close(errCh)
-	for err := range errCh {
-		if err == nil {
-			continue
-		}
-		if oops.IsExpectedPumpExit(err) {
-			continue
-		}
-		return err
-	}
-	return nil
+	return connproxy.Pump(ctx, upstream, downstream)
 }

@@ -21,6 +21,7 @@ type Options struct {
 	Command                   []string
 
 	ReadOnly, Writable, Tmpfs []string
+	Publish                   []string
 	Env                       []string
 	KeepEnv                   bool
 
@@ -30,6 +31,7 @@ type Options struct {
 
 	Network    bool
 	Port       uint16
+	BindHost   string
 	ObserveDir string
 }
 
@@ -80,7 +82,9 @@ func NewCommand(in io.Reader, out, errout io.Writer, run RunFunc) *cobra.Command
 	f.StringVar(&o.ObserveDir, "observe-dir", "", "retain host resource logs and guest IO/process traces beneath this directory")
 	f.StringVar(&o.Memory, "memory", "512M", "guest RAM (VM overhead is separate from process limits)")
 	f.BoolVar(&o.Network, "use_pasta", false, "enable userspace networking (vmjail backend, not pasta)")
-	f.Uint16Var(&o.Port, "port", 0, "TCP listener port for -Ml (loopback only)")
+	f.Uint16Var(&o.Port, "port", 0, "TCP listener port for -Ml")
+	f.StringVar(&o.BindHost, "bindhost", defaultBindHost, "host IP for --port and --publish")
+	f.StringArrayVar(&o.Publish, "publish", nil, "forward host TCP HOST_PORT:CONTAINER_PORT into the VM")
 
 	cmd.AddCommand(cli.NewVersionCommand("vmjail"))
 
@@ -102,6 +106,15 @@ func (o Options) validate() error {
 	}
 	if (o.Mode == "l") != (o.Port != 0) {
 		return errors.New("--port is required only with -Ml")
+	}
+	if len(o.Publish) > 0 && o.Mode != "o" {
+		return errors.New("--publish is supported only with -Mo")
+	}
+	if err := validateBindHost(o.BindHost); err != nil {
+		return err
+	}
+	if _, err := parsePublishedPorts(o.Publish); err != nil {
+		return err
 	}
 	for _, env := range o.Env {
 		if !strings.Contains(env, "=") || strings.HasPrefix(env, "=") {
